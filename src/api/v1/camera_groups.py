@@ -24,10 +24,10 @@ def create_camera_group():
     try:
         req = CreateCameraGroupRequest(request)
         
-        if not req.collection_name:
+        if not req.group_name:
             return InvalidArgumentException(
-                ex="collection_name is required",
-                error_key="collection_name"
+                ex="group_name is required",
+                error_key="group_name"
             ).to_json()
         
         if not isinstance(req.cameras, list):
@@ -36,56 +36,76 @@ def create_camera_group():
                 error_key="cameras"
             ).to_json()
         
-        if global_variables.db.collection_exists(req.collection_name):
+        if global_variables.db.group_exists(req.group_name):
             return InvalidArgumentException(
-                ex=f"Collection {req.collection_name} already exists",
-                error_key="collection_exists"
+                ex=f"Group {req.group_name} already exists",
+                error_key="group_exists"
             ).to_json()
         
         for camera in req.cameras:
             if global_variables.db.camera_exists(camera):
-                existing_collection = global_variables.db.get_collection_by_camera(camera)
+                existing_group = global_variables.db.get_group_by_camera(camera)
                 return InvalidArgumentException(
-                    ex=f"Camera {camera} already belongs to collection {existing_collection}",
+                    ex=f"Camera {camera} already belongs to group {existing_group}",
                     error_key="camera_exists"
                 ).to_json()
         
-        result = create_collection(
+        # Create face collection
+        result_face = create_collection(
             client=global_variables.qdrant_client,
-            name=req.collection_name,
+            name=f"{req.group_name}_face",
             distance_type=global_variables.distance_metric,
-            dim=global_variables.dimension,
+            dim=global_variables.face_dimension,
             hnsw_config=global_variables.default_param_hnsw_construct,
             shards_num=6
         )
         
-        if result is None:
+        # Create body collection
+        result_body = create_collection(
+            client=global_variables.qdrant_client,
+            name=f"{req.group_name}_body",
+            distance_type=global_variables.distance_metric,
+            dim=global_variables.body_dimension,
+            hnsw_config=global_variables.default_param_hnsw_construct,
+            shards_num=6
+        )
+        
+        if result_face is None or result_body is None:
+            # Cleanup if one fails
+            if result_face:
+                delete_collection(global_variables.qdrant_client, f"{req.group_name}_face")
+            if result_body:
+                delete_collection(global_variables.qdrant_client, f"{req.group_name}_body")
+                
             return return_response({
                 "message": "REID-00000500",
                 "error_key": "create_collection",
-                "error": "Failed to create collection in Qdrant"
+                "error": "Failed to create one or more collections in Qdrant"
             })
         
-        db_result = global_variables.db.create_collection(
-            collection_name=req.collection_name,
+        db_result = global_variables.db.create_group(
+            group_name=req.group_name,
+            collection_face=f"{req.group_name}_face",
+            collection_body=f"{req.group_name}_body",
             description=req.description,
             cameras=req.cameras
         )
         
         if db_result is None:
-            delete_collection(global_variables.qdrant_client, req.collection_name)
+            delete_collection(global_variables.qdrant_client, f"{req.group_name}_face")
+            delete_collection(global_variables.qdrant_client, f"{req.group_name}_body")
             return return_response({
                 "message": "REID-00000500",
-                "error_key": "create_collection_db",
+                "error_key": "create_group_db",
                 "error": "Failed to create collection in database"
             })
         
-        logger.info(f"Created collection {req.collection_name} with cameras: {req.cameras}")
+        logger.info(f"Created group {req.group_name} with cameras: {req.cameras}")
         
         return return_response({
             "message": "REID-00000000",
             "object": {
-                "collection_name": req.collection_name,
+                "group_name": req.group_name,
                 "cameras": req.cameras,
                 "msg": "created"
             }
@@ -106,10 +126,10 @@ def add_camera_to_group():
     try:
         req = AddCameraToGroupRequest(request)
         
-        if not req.collection_name:
+        if not req.group_name:
             return InvalidArgumentException(
-                ex="collection_name is required",
-                error_key="collection_name"
+                ex="group_name is required",
+                error_key="group_name"
             ).to_json()
         
         if not req.cameras or not isinstance(req.cameras, list):
@@ -120,23 +140,23 @@ def add_camera_to_group():
         
         for camera_code in req.cameras:
             if global_variables.db.camera_exists(camera_code):
-                existing_collection = global_variables.db.get_collection_by_camera(camera_code)
+                existing_group = global_variables.db.get_group_by_camera(camera_code)
                 return InvalidArgumentException(
-                    ex=f"Camera {camera_code} already belongs to collection {existing_collection}",
+                    ex=f"Camera {camera_code} already belongs to group {existing_group}",
                     error_key="camera_exists"
                 ).to_json()
         
         # Check collection exists
-        if not global_variables.db.collection_exists(req.collection_name):
+        if not global_variables.db.group_exists(req.group_name):
             return return_response({
                 "message": "REID-00000404",
-                "error_key": "collection_not_found",
-                "error": f"Collection {req.collection_name} not found"
+                "error_key": "group_not_found",
+                "error": f"Group {req.group_name} not found"
             })
         
-        # Add camera to collection
+        # Add camera to group
         for camera_code in req.cameras:
-            success = global_variables.db.add_camera_to_collection(camera_code, req.collection_name)
+            success = global_variables.db.add_camera_to_group(camera_code, req.group_name)
             if not success:
                 return return_response({
                     "message": "REID-00000500",
@@ -145,14 +165,14 @@ def add_camera_to_group():
                 })
         
         # Get updated cameras list
-        cameras = global_variables.db.get_cameras_in_collection(req.collection_name)
+        cameras = global_variables.db.get_cameras_in_group(req.group_name)
         
-        logger.info(f"Added cameras {req.cameras} to collection {req.collection_name}")
+        logger.info(f"Added cameras {req.cameras} to group {req.group_name}")
         
         return return_response({
             "message": "REID-00000000",
             "object": {
-                "collection_name": req.collection_name,
+                "group_name": req.group_name,
                 "added_cameras": req.cameras,
                 "cameras": cameras,
                 "msg": "cameras added"
@@ -174,10 +194,10 @@ def remove_camera_from_group():
     try:
         req = RemoveCameraFromGroupRequest(request)
         
-        if not req.collection_name:
+        if not req.group_name:
             return InvalidArgumentException(
-                ex="collection_name is required",
-                error_key="collection_name"
+                ex="group_name is required",
+                error_key="group_name"
             ).to_json()
 
         if not req.cameras or not isinstance(req.cameras, list):
@@ -187,29 +207,29 @@ def remove_camera_from_group():
             ).to_json()
         
         # Check collection exists
-        collection_info = global_variables.db.get_collection(req.collection_name)
-        if not collection_info:
+        group_info = global_variables.db.get_group(req.group_name)
+        if not group_info:
             return return_response({
                 "message": "REID-00000404",
-                "error_key": "collection_not_found",
-                "error": f"Collection {req.collection_name} not found"
+                "error_key": "group_not_found",
+                "error": f"Group {req.group_name} not found"
             })
 
         
         # Check if camera is in this collection
-        collection_cameras = collection_info.get("cameras", [])
+        group_cameras = group_info.get("cameras", [])
         cameras_to_remove = []
         for camera_code in req.cameras:
-            if camera_code not in collection_cameras:
+            if camera_code not in group_cameras:
                 return InvalidArgumentException(
-                    ex=f"Camera {camera_code} not in collection {req.collection_name}",
-                    error_key="camera_not_in_collection"
+                    ex=f"Camera {camera_code} not in group {req.group_name}",
+                    error_key="camera_not_in_group"
                 ).to_json()
             cameras_to_remove.append(camera_code)
         
         # Remove camera from collection
         for camera_code in cameras_to_remove:
-            success = global_variables.db.remove_camera_from_collection(camera_code, req.collection_name)
+            success = global_variables.db.remove_camera_from_group(camera_code, req.group_name)
             if not success:
                 return return_response({
                     "message": "REID-00000500",
@@ -218,14 +238,14 @@ def remove_camera_from_group():
                 })
         
         # Get updated cameras list
-        cameras = global_variables.db.get_cameras_in_collection(req.collection_name)
+        cameras = global_variables.db.get_cameras_in_group(req.group_name)
         
-        logger.info(f"Removed cameras {cameras_to_remove} from collection {req.collection_name}")
+        logger.info(f"Removed cameras {cameras_to_remove} from group {req.group_name}")
         
         return return_response({
             "message": "REID-00000000",
             "object": {
-                "collection_name": req.collection_name,
+                "group_name": req.group_name,
                 "removed_cameras": cameras_to_remove,
                 "cameras": cameras,
                 "msg": "cameras removed"
@@ -247,39 +267,41 @@ def delete_camera_group():
     try:
         req = DeleteCameraGroupRequest(request)
         
-        if not req.collection_name:
+        if not req.group_name:
             return InvalidArgumentException(
-                ex="collection_name is required",
-                error_key="collection_name"
+                ex="group_name is required",
+                error_key="group_name"
             ).to_json()
         
         # Check collection exists in database
-        if not global_variables.db.collection_exists(req.collection_name):
+        if not global_variables.db.group_exists(req.group_name):
             return return_response({
                 "message": "REID-00000404",
-                "error_key": "collection_not_found",
-                "error": f"Collection {req.collection_name} not found"
+                "error_key": "group_not_found",
+                "error": f"Group {req.group_name} not found"
             })
         
-        # Delete Qdrant collection
-        if has_collection(global_variables.qdrant_client, req.collection_name):
-            delete_collection(global_variables.qdrant_client, req.collection_name)
+        # Delete Qdrant collections
+        if has_collection(global_variables.qdrant_client, f"{req.group_name}_face"):
+            delete_collection(global_variables.qdrant_client, f"{req.group_name}_face")
+        if has_collection(global_variables.qdrant_client, f"{req.group_name}_body"):
+            delete_collection(global_variables.qdrant_client, f"{req.group_name}_body")
         
         # Delete from database (cascades to cameras and counter)
-        success = global_variables.db.delete_collection(req.collection_name)
+        success = global_variables.db.delete_group(req.group_name)
         if not success:
             return return_response({
                 "message": "REID-00000500",
-                "error_key": "delete_collection_failed",
+                "error_key": "delete_group_failed",
                 "error": "Failed to delete collection"
             })
         
-        logger.info(f"Deleted collection {req.collection_name}")
+        logger.info(f"Deleted group {req.group_name}")
         
         return return_response({
             "message": "REID-00000000",
             "object": {
-                "collection_name": req.collection_name,
+                "group_name": req.group_name,
                 "msg": "deleted"
             }
         })
@@ -297,24 +319,15 @@ def delete_camera_group():
 def list_camera_groups():
 
     try:
-        collections = global_variables.db.get_all_collections()
+        groups = global_variables.db.get_all_groups()
         
-        result_collections = []
-        for collection_info in collections:
-            collection_name = collection_info.get("collection_name")
-            # Get collection stats from Qdrant
-            if has_collection(global_variables.qdrant_client, collection_name):
-                col_info = info_collection(
-                    global_variables.qdrant_client, collection_name
-                )
-                collection_info["user_count"] = col_info.get("count", 0)
-            result_collections.append(collection_info)
+        result_groups = groups
         
         return return_response({
             "message": "REID-00000000",
             "object": {
-                "collections": result_collections,
-                "total": len(result_collections),
+                "groups": result_groups,
+                "total": len(result_groups),
                 "msg": "success"
             }
         })
@@ -334,35 +347,27 @@ def get_camera_group_info():
     try:
         content = request.data
         r_dict = json.loads(content.decode("utf-8"))
-        collection_name = r_dict.get("collection_name")
+        group_name = r_dict.get("group_name")
         
-        if not collection_name:
+        if not group_name:
             return InvalidArgumentException(
-                ex="collection_name is required",
-                error_key="collection_name"
+                ex="group_name is required",
+                error_key="group_name"
             ).to_json()
         
-        collection_info = global_variables.db.get_collection(collection_name)
+        group_info = global_variables.db.get_group(group_name)
         
-        if not collection_info:
+        if not group_info:
             return return_response({
                 "message": "REID-00000404",
-                "error_key": "collection_not_found",
-                "error": f"Collection {collection_name} not found"
+                "error_key": "group_not_found",
+                "error": f"Group {group_name} not found"
             })
-        
-        # Get collection stats from Qdrant
-        if has_collection(global_variables.qdrant_client, collection_name):
-            col_info = info_collection(
-                global_variables.qdrant_client, collection_name
-            )
-            collection_info["user_count"] = col_info.get("count", 0)
-            collection_info["status"] = col_info.get("status", 0)
         
         return return_response({
             "message": "REID-00000000",
             "object": {
-                "result": collection_info,
+                "result": group_info,
                 "msg": "success"
             }
         })

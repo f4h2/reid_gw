@@ -2,6 +2,8 @@ import threading
 import json
 import uuid
 import time
+
+from dto.logger import logger
 from global_variables import global_variables
 
 class RedisCache:
@@ -41,6 +43,82 @@ class RedisCache:
         if not self.client:
             return
         self.client.delete(session_id)
+
+    # def lock_users(self, user_ids, camera_code=None, timeout=15*60*60):
+    #     """Lock users by setting entries in Redis. Supports camera-specific locking."""
+    #     if not self.client:
+    #         return
+    #     prefix = f"user_lock:{camera_code}" if camera_code else "user_lock"
+    #     for uid in user_ids:
+    #         self.client.setex(f"{prefix}:{uid}", timeout, 1)
+
+    # def unlock_users(self, user_ids, camera_code=None):
+    #     """Unlock users by deleting entries from Redis. Supports camera-specific unlocking."""
+    def is_user_locked(self, user_id, group_name=None):
+        """Check if a user is locked globally or for a specific group."""
+        if not self.client:
+            return False
+        
+        # Check global lock
+        global_key = f"user_lock:{user_id}"
+        if self.client.exists(global_key) == 1:
+            logger.info(f"User {user_id} is globally locked (key: {global_key})")
+            return True
+            
+        # Check group-specific lock
+        if group_name:
+            group_key = f"user_lock:group:{group_name}:{user_id}"
+            if self.client.exists(group_key) == 1:
+                logger.info(f"User {user_id} is locked for group {group_name} (key: {group_key})")
+                return True
+                
+        return False
+
+    def get_locked_users(self):
+        """Get all locked user IDs and their scopes (global or group)."""
+        if not self.client:
+            return []
+        
+        results = []
+        # Get all keys starting with user_lock:
+        keys = self.client.keys("user_lock:*")
+        for k in keys:
+            key_str = k.decode("utf-8")
+            parts = key_str.split(":")
+            
+            if key_str.startswith("user_lock:group:"):
+                # Format: user_lock:group:GROUP_NAME:USER_ID
+                if len(parts) >= 4:
+                    results.append({
+                        "user_id": parts[3],
+                        "scope": "group",
+                        "group_name": parts[2]
+                    })
+            else:
+                # Format: user_lock:USER_ID
+                if len(parts) >= 2:
+                    results.append({
+                        "user_id": parts[1],
+                        "scope": "global",
+                        "group_name": None
+                    })
+        return results
+
+    def lock_users(self, user_ids, group_name=None, timeout=15*60*60):
+        """Lock users by setting entries in Redis. Supports group-specific locking."""
+        if not self.client:
+            return
+        prefix = f"user_lock:group:{group_name}" if group_name else "user_lock"
+        for uid in user_ids:
+            self.client.setex(f"{prefix}:{uid}", timeout, 1)
+
+    def unlock_users(self, user_ids, group_name=None):
+        """Unlock users by removing entries from Redis."""
+        if not self.client:
+            return
+        prefix = f"user_lock:group:{group_name}" if group_name else "user_lock"
+        for uid in user_ids:
+            self.client.delete(f"{prefix}:{uid}")
 
 cache = RedisCache()
 

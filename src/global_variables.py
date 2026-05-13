@@ -19,7 +19,8 @@ class GlobalVariable:
         self.vector_db_host = self.args.get("vector_db_host")
         self.vector_db_port = int(self.args.get("vector_db_port"))
         self.protocol = self.args.get("protocol")
-        self.dimension = int(self.args.get("dimension"))
+        self.face_dimension = int(self.args.get("face_dimension", 512))
+        self.body_dimension = int(self.args.get("body_dimension", 1024))
         self.distance_metric = self.args.get("distance_metric")
         
         # HNSW configuration
@@ -78,8 +79,8 @@ class GlobalVariable:
             self.protocol
         )
 
-    def get_next_user_id(self, collection_name):
-        next_id = self.db.get_next_user_id(collection_name)
+    def get_next_user_id(self, group_name):
+        next_id = self.db.get_next_user_id(group_name)
         if next_id is None:
             return 1
         return next_id

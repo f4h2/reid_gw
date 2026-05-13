@@ -10,19 +10,21 @@ from dto.logger import logger
 Base = declarative_base()
 
 
-class Collection(Base):
-    __tablename__ = 'collections'
+class CameraGroup(Base):
+    __tablename__ = 'camera_groups'
     
     id = Column(BigInteger, primary_key=True, autoincrement=True)
-    collection_name = Column(String(255), unique=True, nullable=False)
+    group_name = Column(String(255), unique=True, nullable=False)
+    collection_face = Column(String(255), nullable=True)
+    collection_body = Column(String(255), nullable=True)
     description = Column(Text, nullable=True)
     created_at = Column(DateTime, default=func.current_timestamp())
     updated_at = Column(DateTime, default=func.current_timestamp(), onupdate=func.current_timestamp())
     
     # Relationships
-    cameras = relationship("Camera", back_populates="collection", cascade="all, delete-orphan")
-    user_counter = relationship("UserCounter", back_populates="collection", uselist=False, cascade="all, delete-orphan")
-    users = relationship("User", back_populates="collection", cascade="all, delete-orphan")
+    cameras = relationship("Camera", back_populates="group", cascade="all, delete-orphan")
+    user_counter = relationship("UserCounter", back_populates="group", uselist=False, cascade="all, delete-orphan")
+    users = relationship("User", back_populates="group", cascade="all, delete-orphan")
 
 
 class User(Base):
@@ -30,16 +32,16 @@ class User(Base):
     
     id = Column(String(255), primary_key=True)
     user_id = Column(BigInteger, nullable=False)
-    collection_id = Column(BigInteger, ForeignKey('collections.id', ondelete='CASCADE'), nullable=False)
+    group_id = Column(BigInteger, ForeignKey('camera_groups.id', ondelete='CASCADE'), nullable=False)
     camera_code = Column(String(255), nullable=True)
     extra_info = Column(JSONB, nullable=True)
     created_at = Column(DateTime, default=func.current_timestamp())
     
     # Relationships
-    collection = relationship("Collection", back_populates="users")
+    group = relationship("CameraGroup", back_populates="users")
     
     __table_args__ = (
-        Index('idx_users_collection', 'collection_id'),
+        Index('idx_users_group', 'group_id'),
     )
 
 
@@ -48,14 +50,14 @@ class Camera(Base):
     
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     camera_code = Column(String(255), unique=True, nullable=False)
-    collection_id = Column(BigInteger, ForeignKey('collections.id', ondelete='CASCADE'), nullable=False)
+    group_id = Column(BigInteger, ForeignKey('camera_groups.id', ondelete='CASCADE'), nullable=False)
     created_at = Column(DateTime, default=func.current_timestamp())
     
     # Relationships
-    collection = relationship("Collection", back_populates="cameras")
+    group = relationship("CameraGroup", back_populates="cameras")
     
     __table_args__ = (
-        Index('idx_cameras_collection', 'collection_id'),
+        Index('idx_cameras_group', 'group_id'),
     )
 
 
@@ -63,11 +65,11 @@ class UserCounter(Base):
     __tablename__ = 'user_counters'
     
     id = Column(BigInteger, primary_key=True, autoincrement=True)
-    collection_id = Column(BigInteger, ForeignKey('collections.id', ondelete='CASCADE'), unique=True, nullable=False)
+    group_id = Column(BigInteger, ForeignKey('camera_groups.id', ondelete='CASCADE'), unique=True, nullable=False)
     last_user_id = Column(BigInteger, default=0)
     
     # Relationships
-    collection = relationship("Collection", back_populates="user_counter")
+    group = relationship("CameraGroup", back_populates="user_counter")
 
 
 class AsyncTask(Base):
@@ -152,85 +154,92 @@ class PostgresDatabase:
         except:
             return False
 
-    # ==================== Collection Methods ====================
+    # ==================== Group Methods ====================
 
-    def create_collection(self, collection_name, description, cameras):
+    def create_group(self, group_name, collection_face, collection_body, 
+                          description, cameras):
         session = self._get_session()
         if session is None:
             return None
         try:
-            # Create collection
-            collection = Collection(
-                collection_name=collection_name,
+            # Create group
+            group = CameraGroup(
+                group_name=group_name,
+                collection_face=collection_face,
+                collection_body=collection_body,
                 description=description
             )
-            session.add(collection)
+            session.add(group)
             session.flush()
             
             # Create cameras
             for camera_code in cameras:
-                camera = Camera(camera_code=camera_code, collection_id=collection.id)
+                camera = Camera(camera_code=camera_code, group_id=group.id)
                 session.add(camera)
             
             # Create user counter
-            counter = UserCounter(collection_id=collection.id, last_user_id=0)
+            counter = UserCounter(group_id=group.id, last_user_id=0)
             session.add(counter)
             
             session.commit()
-            return collection_name
+            return group_name
         except Exception as e:
             session.rollback()
-            logger.error(f"Error creating collection: {str(e)}")
+            logger.error(f"Error creating group: {str(e)}")
             return None
         finally:
             session.close()
     
-    def get_collection(self, collection_name):
+    def get_group(self, group_name):
         session = self._get_session()
         if session is None:
             return None
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if not collection:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
                 return None
             
             return {
-                'collection_name': collection.collection_name,
-                'description': collection.description,
-                'created_at': collection.created_at.isoformat() if collection.created_at else None,
-                'updated_at': collection.updated_at.isoformat() if collection.updated_at else None,
-                'cameras': [c.camera_code for c in collection.cameras]
+                'group_name': group.group_name,
+                'collection_face': group.collection_face,
+                'collection_body': group.collection_body,
+                'description': group.description,
+                'created_at': group.created_at.isoformat() if group.created_at else None,
+                'updated_at': group.updated_at.isoformat() if group.updated_at else None,
+                'cameras': [c.camera_code for c in group.cameras]
             }
         except Exception as e:
-            logger.error(f"Error getting collection {collection_name}: {str(e)}")
+            logger.error(f"Error getting group {group_name}: {str(e)}")
             return None
         finally:
             session.close()
     
-    def collection_exists(self, collection_name):
+    def group_exists(self, group_name):
         session = self._get_session()
         if session is None:
             return False
         try:
-            exists = session.query(Collection).filter_by(collection_name=collection_name).first() is not None
+            exists = session.query(CameraGroup).filter_by(group_name=group_name).first() is not None
             return exists
         except Exception as e:
-            logger.error(f"Error checking collection {collection_name}: {str(e)}")
+            logger.error(f"Error checking group {group_name}: {str(e)}")
             return False
         finally:
             session.close()
     
-    def get_all_collections(self):
+    def get_all_groups(self):
         session = self._get_session()
         if session is None:
             return []
         try:
-            collections = session.query(Collection).order_by(Collection.collection_name).all()
+            groups = session.query(CameraGroup).order_by(CameraGroup.group_name).all()
             result = []
-            for col in collections:
+            for col in groups:
                 result.append({
                     "id":col.id,
-                    'collection_name': col.collection_name,
+                    'group_name': col.group_name,
+                    'collection_face': col.collection_face,
+                    'collection_body': col.collection_body,
                     'description': col.description,
                     'created_at': col.created_at.isoformat() if col.created_at else None,
                     'updated_at': col.updated_at.isoformat() if col.updated_at else None,
@@ -238,12 +247,12 @@ class PostgresDatabase:
                 })
             return result
         except Exception as e:
-            logger.error(f"Error getting all collections: {str(e)}")
+            logger.error(f"Error getting all groups: {str(e)}")
             return []
         finally:
             session.close()
     
-    def update_collection(self, collection_name, description=None):
+    def update_group(self, group_name, description=None):
         session = self._get_session()
         if session is None:
             return False
@@ -251,131 +260,131 @@ class PostgresDatabase:
             if description is None:
                 return True
             
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if collection:
-                collection.description = description
-                collection.updated_at = func.current_timestamp()
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if group:
+                group.description = description
+                group.updated_at = func.current_timestamp()
                 session.commit()
             return True
         except Exception as e:
             session.rollback()
-            logger.error(f"Error updating collection {collection_name}: {str(e)}")
+            logger.error(f"Error updating group {group_name}: {str(e)}")
             return False
         finally:
             session.close()
     
-    def delete_collection(self, collection_name):
+    def delete_group(self, group_name):
         session = self._get_session()
         if session is None:
             return False
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if collection:
-                session.delete(collection)
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if group:
+                session.delete(group)
                 session.commit()
             return True
         except Exception as e:
             session.rollback()
-            logger.error(f"Error deleting collection {collection_name}: {str(e)}")
+            logger.error(f"Error deleting group {group_name}: {str(e)}")
             return False
         finally:
             session.close()
     
 
-    def get_collection_by_camera(self, camera_code):
+    def get_group_by_camera(self, camera_code):
         session = self._get_session()
         if session is None:
             return None
         try:
             camera = session.query(Camera).filter_by(camera_code=camera_code).first()
-            if camera and camera.collection:
-                return camera.collection.collection_name
+            if camera and camera.group:
+                return camera.group.group_name
             return None
         except Exception as e:
-            logger.error(f"Error getting collection for camera {camera_code}: {str(e)}")
+            logger.error(f"Error getting group for camera {camera_code}: {str(e)}")
             return None
         finally:
             session.close()
     
     def camera_exists(self, camera_code):
-        return self.get_collection_by_camera(camera_code) is not None
+        return self.get_group_by_camera(camera_code) is not None
     
-    def add_camera_to_collection(self, camera_code, collection_name):
+    def add_camera_to_group(self, camera_code, group_name):
         session = self._get_session()
         if session is None:
             return False
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if not collection:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
                 return False
                 
-            camera = Camera(camera_code=camera_code, collection_id=collection.id)
+            camera = Camera(camera_code=camera_code, group_id=group.id)
             session.add(camera)
             
-            collection.updated_at = func.current_timestamp()
+            group.updated_at = func.current_timestamp()
             
             session.commit()
             return True
         except Exception as e:
             session.rollback()
-            logger.error(f"Error adding camera {camera_code} to collection {collection_name}: {str(e)}")
+            logger.error(f"Error adding camera {camera_code} to group {group_name}: {str(e)}")
             return False
         finally:
             session.close()
     
-    def remove_camera_from_collection(self, camera_code, collection_name):
+    def remove_camera_from_group(self, camera_code, group_name):
         session = self._get_session()
         if session is None:
             return False
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if not collection:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
                 return False
                 
             camera = session.query(Camera).filter_by(
                 camera_code=camera_code, 
-                collection_id=collection.id
+                group_id=group.id
             ).first()
             if camera:
                 session.delete(camera)
             
-            # Update collection timestamp
-            collection.updated_at = func.current_timestamp()
+            # Update group timestamp
+            group.updated_at = func.current_timestamp()
             
             session.commit()
             return True
         except Exception as e:
             session.rollback()
-            logger.error(f"Error removing camera {camera_code} from collection {collection_name}: {str(e)}")
+            logger.error(f"Error removing camera {camera_code} from group {group_name}: {str(e)}")
             return False
         finally:
             session.close()
     
-    def get_cameras_in_collection(self, collection_name):
+    def get_cameras_in_group(self, group_name):
         session = self._get_session()
         if session is None:
             return []
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if not collection:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
                 return []
-            return [c.camera_code for c in collection.cameras]
+            return [c.camera_code for c in group.cameras]
         except Exception as e:
-            logger.error(f"Error getting cameras for collection {collection_name}: {str(e)}")
+            logger.error(f"Error getting cameras for group {group_name}: {str(e)}")
             return []
         finally:
             session.close()
     
 
-    def get_next_user_id(self, collection_name):
+    def get_next_user_id(self, group_name):
         session = self._get_session()
         if session is None:
             return None
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if not collection:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
                 return None
-            counter = session.query(UserCounter).filter_by(collection_id=collection.id).with_for_update().first()
+            counter = session.query(UserCounter).filter_by(group_id=group.id).with_for_update().first()
             if counter:
                 counter.last_user_id += 1
                 next_id = counter.last_user_id
@@ -384,26 +393,26 @@ class PostgresDatabase:
             return None
         except Exception as e:
             session.rollback()
-            logger.error(f"Error getting next user ID for collection {collection_name}: {str(e)}")
+            logger.error(f"Error getting next user ID for group {group_name}: {str(e)}")
             return None
         finally:
             session.close()
             
     # ==================== User Data Methods ====================
     
-    def add_user(self, id_, user_id, collection_name, camera_code=None, extra_info=None):
+    def add_user(self, id_, user_id, group_name, camera_code=None, extra_info=None):
         session = self._get_session()
         if session is None:
             return False
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if not collection:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
                 return False
                 
             user = User(
                 id=str(id_),
                 user_id=user_id,
-                collection_id=collection.id,
+                group_id=group.id,
                 camera_code=camera_code,
                 extra_info=extra_info
             )
@@ -413,18 +422,18 @@ class PostgresDatabase:
         finally:
             session.close()
 
-    def delete_users(self, collection_name, user_ids):
+    def delete_users(self, group_name, user_ids):
         session = self._get_session()
         if session is None:
             return False
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if not collection:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
                 return False
             
-            # Delete users by user_id within the specific collection
+            # Delete users by user_id within the specific group
             session.query(User).filter(
-                User.collection_id == collection.id,
+                User.group_id == group.id,
                 User.user_id.in_(user_ids)
             ).delete(synchronize_session=False)
             
@@ -437,16 +446,16 @@ class PostgresDatabase:
         finally:
             session.close()
             
-    def get_users_by_collection(self, collection_name, limit=None, offset=0):
+    def get_users_by_group(self, group_name, limit=None, offset=0):
         session = self._get_session()
         if session is None:
             return []
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if not collection:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
                 return []
             
-            query = session.query(User).filter_by(collection_id=collection.id)
+            query = session.query(User).filter_by(group_id=group.id)
             if offset > 0:
                 query = query.offset(offset)
             if limit is not None:
@@ -465,23 +474,23 @@ class PostgresDatabase:
                 })
             return result
         except Exception as e:
-            logger.error(f"Error getting users for collection {collection_name}: {str(e)}")
+            logger.error(f"Error getting users for group {group_name}: {str(e)}")
             return []
         finally:
             session.close()
 
-    def count_users_by_collection(self, collection_name):
+    def count_users_by_group(self, group_name):
         session = self._get_session()
         if session is None:
             return 0
         try:
-            collection = session.query(Collection).filter_by(collection_name=collection_name).first()
-            if not collection:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
                 return 0
-            count = session.query(User).filter_by(collection_id=collection.id).count()
+            count = session.query(User).filter_by(group_id=group.id).count()
             return count
         except Exception as e:
-            logger.error(f"Error counting users for collection {collection_name}: {str(e)}")
+            logger.error(f"Error counting users for group {group_name}: {str(e)}")
             return 0
         finally:
             session.close()

@@ -6,14 +6,21 @@ from multiprocessing import Process
 from common_utils import base64_to_embedding, base64_to_embeddings, validate_embedding
 from global_variables import global_variables
 from obj.qdrant import search_vectors, has_collection
+from obj.cache import cache
 from dto.logger import logger
 
 
-def process_search_results(search_results, id_track):
+def process_search_results(search_results, id_track, group_name=None):
     results = []
     for hit in search_results:
+        user_id = hit.payload.get("user_id")
+        # Filter out locked users for the group
+        if cache.is_user_locked(user_id, group_name=group_name):
+            continue
+            
         results.append({
-            "user_id": hit.id,
+            "id": hit.id,
+            "user_id": user_id,
             "id_track": id_track,
             "prob": round(float(hit.score), 6),
             "extra_info": hit.payload.get("extra_info", {}),
@@ -57,10 +64,15 @@ def process_task(task_data):
             global_variables.db.update_task(task_id, task_data)
             return
         
+        # Select correct dimension based on collection name
+        dim = global_variables.face_dimension
+        if "_body" in collection_name:
+            dim = global_variables.body_dimension
+            
         for emb in embeddings:
-            if not validate_embedding(emb, global_variables.dimension):
+            if not validate_embedding(emb, dim):
                 task_data["status"] = "failed"
-                task_data["error"] = f"Embedding dimension mismatch"
+                task_data["error"] = f"Embedding dimension mismatch. Expected {dim}, got {len(emb)}"
                 global_variables.db.update_task(task_id, task_data)
                 return
         
@@ -78,7 +90,9 @@ def process_task(task_data):
                 score_threshold=score_threshold
             )
             
-            results = process_search_results(search_results, id_track)
+            camera_code = task_data.get("camera_code", "")
+            group_name = global_variables.db.get_group_by_camera(camera_code)
+            results = process_search_results(search_results, id_track, group_name=group_name)
             all_results.extend(results)
         
         all_results.sort(key=lambda x: x["prob"], reverse=True)

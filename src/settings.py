@@ -5,7 +5,8 @@ SETTINGS = [
     ("--protocol", "protocol", "https", "grpc || https"),
     
     # Vector configuration
-    ("--dimension", "dimension", "512", "embedding dimension"),
+    ("--face-dimension", "face_dimension", "512", "face embedding dimension"),
+    ("--body-dimension", "body_dimension", "1024", "body embedding dimension"),
     ("--distance-metric", "distance_metric", "COSINE", "COSINE || DOT || EUCLID"),
     ("--hnsw-config", "hnsw_config", "32,512,512", "format: M,efConstruction,efSearch"),
     

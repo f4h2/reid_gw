@@ -8,6 +8,7 @@ from flask_cors import CORS
 from api.v1.camera_groups import app as camera_groups_api
 from api.v1.users import app as users_api
 from api.v1.query import app as query_api
+from api.v1.dual_search import app as dual_search_api
 from api.v1.healthcheck import app as healthcheck_api
 from global_variables import global_variables
 from common_utils import return_response
@@ -31,6 +32,7 @@ CORS(app)
 app.register_blueprint(camera_groups_api, url_prefix="/groups/")
 app.register_blueprint(users_api, url_prefix="/users/")
 app.register_blueprint(query_api, url_prefix="/query/")
+app.register_blueprint(dual_search_api, url_prefix="/query/dual/")
 app.register_blueprint(healthcheck_api, url_prefix="/")
 
 
@@ -73,7 +75,8 @@ class RUN:
         print(f"  Reid-Qdrant Gateway v{global_variables.APP_VERSION}")
         print(f"  Port: {global_variables.service_port}")
         print(f"  Qdrant: {global_variables.vector_db_host}:{global_variables.vector_db_port}")
-        print(f"  Dimension: {global_variables.dimension}")
+        print(f"  Face Dimension: {global_variables.face_dimension}")
+        print(f"  Body Dimension: {global_variables.body_dimension}")
         print(f"  Distance Metric: {global_variables.distance_metric}")
         print(f"{'='*60}\n")
         

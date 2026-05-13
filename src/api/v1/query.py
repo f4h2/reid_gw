@@ -12,20 +12,26 @@ from common_utils import (
 from global_variables import global_variables
 from obj.qdrant import search_vectors, search_batch_vectors, has_collection, get_points_by_name
 from dto.request import QueryRequest, QueryAsyncRequest, InvalidArgumentException, VisionAsyncRequest, VisionItem
+from obj.cache import cache
 from dto.logger import logger
 
 app = flask.Blueprint("query", __name__)
 
 
-def get_collection_from_camera(camera_code):
-    return global_variables.db.get_collection_by_camera(camera_code)
+def get_group_from_camera(camera_code):
+    return global_variables.db.get_group_by_camera(camera_code)
 
 
-def process_search_results(search_results):
+def process_search_results(search_results, group_name):
     results = []
     for hit in search_results:
+        user_id = hit.payload.get("user_id")
+        if cache.is_user_locked(user_id, group_name=group_name):
+            continue
+            
         results.append({
-            "user_id": hit.id,
+            "id": hit.id,
+            "user_id": user_id,
             "prob": round(float(hit.score), 6),
             "extra_info": hit.payload.get("extra_info", {}),
             "camera_code": hit.payload.get("camera_code", ""),
@@ -52,19 +58,28 @@ def search_sync_by_embedding():
                 error_key="camera_code"
             ).to_json()
         
-        collection_name = get_collection_from_camera(req.camera_code)
-        if not collection_name:
+        group_name = get_group_from_camera(req.camera_code)
+        if not group_name:
             return return_response({
                 "message": "REID-00000404",
-                "error_key": "camera_not_in_collection",
-                "error": f"Camera {req.camera_code} is not registered in any collection"
+                "error_key": "camera_not_in_group",
+                "error": f"Camera {req.camera_code} is not registered in any group"
             })
         
-        if not has_collection(global_variables.qdrant_client, collection_name):
+        group_info = global_variables.db.get_group(group_name)
+        if not group_info:
+            return return_response({
+                "message": "REID-00000404",
+                "error_key": "group_not_found",
+                "error": f"Group {group_name} not found"
+            })
+        
+        collection_name = group_info.get("collection_face")
+        if not collection_name or not has_collection(global_variables.qdrant_client, collection_name):
             return return_response({
                 "message": "REID-00000404",
                 "error_key": "collection_not_found",
-                "error": f"Collection {collection_name} not found"
+                "error": f"Face collection for group {group_name} not found"
             })
         
         if isinstance(req.embedding, list) and len(req.embedding) > 0:
@@ -83,9 +98,9 @@ def search_sync_by_embedding():
         
         # Validate dimensions
         for emb in embeddings:
-            if not validate_embedding(emb, global_variables.dimension):
+            if not validate_embedding(emb, global_variables.face_dimension):
                 return InvalidArgumentException(
-                    ex=f"Embedding dimension mismatch. Expected {global_variables.dimension}",
+                    ex=f"Embedding dimension mismatch. Expected {global_variables.face_dimension}",
                     error_key="embedding_dimension"
                 ).to_json()
         
@@ -102,7 +117,7 @@ def search_sync_by_embedding():
                 score_threshold=score_threshold
             )
             
-            results = process_search_results(search_results)
+            results = process_search_results(search_results, group_name)
             
             results.sort(key=lambda x: x["prob"], reverse=True)
             all_results.append(results[:req.limit])
@@ -146,13 +161,23 @@ def search_async_by_embedding():
                 error_key="camera_code"
             ).to_json()
         
-        collection_name = get_collection_from_camera(req.camera_code)
-        if not collection_name:
+        group_name = get_group_from_camera(req.camera_code)
+        if not group_name:
             return return_response({
                 "message": "REID-00000404",
-                "error_key": "camera_not_in_collection",
-                "error": f"Camera {req.camera_code} is not registered in any collection"
+                "error_key": "camera_not_in_group",
+                "error": f"Camera {req.camera_code} is not registered in any group"
             })
+        
+        group_info = global_variables.db.get_group(group_name)
+        if not group_info:
+            return return_response({
+                "message": "REID-00000404",
+                "error_key": "group_not_found",
+                "error": f"Group {group_name} not found"
+            })
+        
+        collection_name = group_info.get("collection_face")
         
         task_id = str(uuid.uuid4())
         
@@ -246,19 +271,28 @@ def query_batch():
                 error_key="camera_code"
             ).to_json()
         
-        collection_name = get_collection_from_camera(camera_code)
-        if not collection_name:
+        group_name = get_group_from_camera(camera_code)
+        if not group_name:
             return return_response({
                 "message": "REID-00000404",
-                "error_key": "camera_not_in_collection",
-                "error": f"Camera {camera_code} is not registered in any collection"
+                "error_key": "camera_not_in_group",
+                "error": f"Camera {camera_code} is not registered in any group"
             })
-
-        if not has_collection(global_variables.qdrant_client, collection_name):
+            
+        group_info = global_variables.db.get_group(group_name)
+        if not group_info:
+            return return_response({
+                "message": "REID-00000404",
+                "error_key": "group_not_found",
+                "error": f"Group {group_name} not found"
+            })
+        
+        collection_name = group_info.get("collection_face")
+        if not collection_name or not has_collection(global_variables.qdrant_client, collection_name):
             return return_response({
                 "message": "REID-00000404",
                 "error_key": "collection_not_found",
-                "error": f"Collection {collection_name} not found"
+                "error": f"Face collection for group {group_name} not found"
             })
         
         embeddings = base64_to_embeddings(embeddings_b64)
@@ -280,7 +314,7 @@ def query_batch():
         
         all_batch_results = []
         for search_results in batch_results:
-            results = process_search_results(search_results)
+            results = process_search_results(search_results, group_name)
             results.sort(key=lambda x: x["prob"], reverse=True)
             all_batch_results.append(results[:limit])
         
@@ -400,19 +434,28 @@ def search_by_name_api():
                 error_key="missing_parameters"
             ).to_json()
             
-        collection_name = get_collection_from_camera(camera_code)
-        if not collection_name:
+        group_name = get_group_from_camera(camera_code)
+        if not group_name:
             return return_response({
                 "message": "REID-00000404",
-                "error_key": "camera_not_in_collection",
-                "error": f"Camera {camera_code} is not registered in any collection"
+                "error_key": "camera_not_in_group",
+                "error": f"Camera {camera_code} is not registered in any group"
             })
             
-        if not has_collection(global_variables.qdrant_client, collection_name):
+        group_info = global_variables.db.get_group(group_name)
+        if not group_info:
+            return return_response({
+                "message": "REID-00000404",
+                "error_key": "group_not_found",
+                "error": f"Group {group_name} not found"
+            })
+        
+        collection_name = group_info.get("collection_face")
+        if not collection_name or not has_collection(global_variables.qdrant_client, collection_name):
             return return_response({
                 "message": "REID-00000404",
                 "error_key": "collection_not_found",
-                "error": f"Collection {collection_name} not found"
+                "error": f"Face collection for group {group_name} not found"
             })
             
         points = get_points_by_name(
@@ -422,11 +465,22 @@ def search_by_name_api():
             limit=limit
         )
         
+        # Filter out locked users
+        filtered_points = []
+        for point in points:
+            # point is likely a dict or has a payload attribute depending on get_points_by_name implementation
+            # Check for payload.user_id
+            payload = getattr(point, "payload", {}) if hasattr(point, "payload") else point.get("payload", {})
+            user_id = payload.get("user_id")
+            
+            if not cache.is_user_locked(user_id, group_name=group_name):
+                filtered_points.append(point)
+        
         return return_response({
             "message": "REID-00000000",
             "object": {
-                "total": len(points),
-                "results": points
+                "total": len(filtered_points),
+                "results": filtered_points
             }
         })
         

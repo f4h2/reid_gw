@@ -8,11 +8,11 @@ import numpy as np
 from dto.logger import logger
 from global_variables import global_variables
 from common_utils import base64_to_embeddings
-from obj.qdrant import create_connection, search_batch_vectors
+from obj.qdrant import create_connection, search_batch_vectors, has_collection
 from obj.cache import cache, get_camera_lock
 
-def search_batch_vectors_vision(client, hnsw_ef, vectors, limit, query_filter, group):
-    collections = group if isinstance(group, list) else [group]
+def search_batch_vectors_vision(client, hnsw_ef, vectors, limit, query_filter, col):
+    collections = col if isinstance(col, list) else [col]
     
     all_results = [[] for _ in range(len(vectors))]
     
@@ -37,7 +37,7 @@ def search_batch_vectors_vision(client, hnsw_ef, vectors, limit, query_filter, g
         
     return all_results
 
-def process_single_request(item):
+def process_single_request(item, camera_code):
     try:
         camera_code = item.camera_code
         req = item.request
@@ -46,16 +46,30 @@ def process_single_request(item):
         face_mask = req.face_mask
         prob_detect = req.prob_detect
 
-        logging.info(f"========request: {req}")
-
+        logger.info(f"Processing vision request: {req_id} from camera {camera_code}")
 
         vectors = base64_to_embeddings([req.embedding])
-        if not vectors:
+        if not vectors or not all(v is not None and len(v) == global_variables.face_dimension for v in vectors):
+            logger.warning(f"Invalid embedding or dimension mismatch for request {req_id}. Expected {global_variables.face_dimension}")
             return camera_code, req_id, None
-            
-        collection_name = global_variables.db.get_collection_by_camera(camera_code)
-        if not collection_name:
-            logger.error(f"Camera {camera_code} not registered in any collection")
+
+        # 1. Get group name from camera
+        group_name = global_variables.db.get_group_by_camera(camera_code)
+        if not group_name:
+            logger.warning(f"Camera {camera_code} not in any group")
+            return camera_code, req_id, None
+
+        # 2. Get group info (collections)
+        group_info = global_variables.db.get_group(group_name)
+        if not group_info:
+            logger.warning(f"Group {group_name} info not found in DB")
+            return camera_code, req_id, None
+
+        collection_name = group_info.get("collection_face") or f"{group_name}_face"
+        
+        # 3. Search in Qdrant
+        if not has_collection(global_variables.qdrant_client, collection_name):
+            logger.warning(f"Collection {collection_name} not found in Qdrant")
             return camera_code, req_id, None
 
         result_searchs = search_batch_vectors_vision(
@@ -64,19 +78,25 @@ def process_single_request(item):
             vectors,
             req.limit,
             query_filter=None,
-            group=[collection_name]
+            col=[collection_name]
         )
 
         cache_entry = {
             "qdrant": []
         }
 
+        # 4. Format results
         for hit_searchs in result_searchs:
             hits = []
             for hit_search in hit_searchs:
                 id_ = hit_search.id
                 payload = hit_search.payload
                 prob_score = float(hit_search.score)
+                user_id = payload.get("user_id")
+
+                # Filter out locked users for the group
+                if cache.is_user_locked(user_id, group_name=group_name):
+                    continue
 
                 if prob_score >= float(req.threshold):
                     hits.append({
@@ -97,7 +117,8 @@ def process_single_request(item):
         return camera_code, req_id, cache_entry
 
     except Exception as e:
-        logger.error(f"[ERROR] processing vision request: {str(e)}")
+        req_id_log = getattr(getattr(item, 'request', None), 'id', 'unknown')
+        logger.error(f"[ERROR] processing vision request {req_id_log}: {str(e)}", exc_info=True)
         return None, None, None
 
 def worker_main(shared_queue, shared_cache):
@@ -127,7 +148,7 @@ def worker_main(shared_queue, shared_cache):
             time.sleep(0.01)
             continue
 
-        futures = [executor.submit(process_single_request, item) for item in embedding_requests]
+        futures = [executor.submit(process_single_request, item, item.camera_code) for item in embedding_requests]
 
         for future in as_completed(futures):
             camera_code, req_id, cache_entry = future.result()

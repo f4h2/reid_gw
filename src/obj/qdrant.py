@@ -150,9 +150,56 @@ def delete_vectors(client, collection_name, point_ids):
             collection_name=collection_name,
             points_selector=PointIdsList(points=point_ids),
         )
+        print(f"delete success_qdrant : {result.json()}")
+
         return result.status == 'completed'
     except Exception as e:
         logger.error(f"Error deleting vectors: {str(e)}")
+        return False
+
+
+def delete_by_payload(client, collection_name, key, value):
+    """Delete vectors by filtering a payload key"""
+    try:
+        query_filter = Filter(
+            must=[
+                FieldCondition(
+                    key=key,
+                    match=MatchValue(value=value)
+                )
+            ]
+        )
+        result = client.delete(
+            collection_name=collection_name,
+            points_selector=query_filter,
+        )
+        return result.status == 'completed'
+    except Exception as e:
+        logger.error(f"Error deleting by payload: {str(e)}")
+        return False
+
+from qdrant_client.models import Filter, FieldCondition, MatchAny
+
+def delete_by_batch_payload(client, collection_name, key, values):
+    try:
+        query_filter = Filter(
+            must=[
+                FieldCondition(
+                    key=key,
+                    match=MatchAny(any=values)
+                )
+            ]
+        )
+
+        result = client.delete(
+            collection_name=collection_name,
+            points_selector=query_filter,
+        )
+
+        return result.status == 'completed'
+
+    except Exception as e:
+        logger.error(f"Error deleting by payload: {str(e)}")
         return False
 
 
@@ -168,6 +215,33 @@ def retrieve_vectors(client, collection_name, point_ids):
         return [{"id": p.id, "payload": p.payload, "vector": p.vector} for p in points]
     except Exception as e:
         logger.error(f"Error retrieving vectors: {str(e)}")
+        return []
+
+
+def retrieve_by_payload(client, collection_name, key, value, limit=10000):
+    """Retrieve vectors by filtering a payload key"""
+    try:
+        query_filter = Filter(
+            must=[
+                FieldCondition(
+                    key=key,
+                    match=MatchValue(value=value)
+                )
+            ]
+        )
+        
+        scroll_results = client.scroll(
+            collection_name=collection_name,
+            scroll_filter=query_filter,
+            limit=limit,
+            with_payload=True,
+            with_vectors=True
+        )
+        
+        points = [{"id": item.id, "payload": item.payload, "vector": item.vector} for item in scroll_results[0]]
+        return points
+    except Exception as e:
+        logger.error(f"Error retrieving by payload: {str(e)}")
         return []
 
 
