@@ -203,6 +203,29 @@ def delete_by_batch_payload(client, collection_name, key, values):
         return False
 
 
+def update_payload_by_filter(client, collection_name, key, value, payload):
+    """Update payload for points matching a filter"""
+    try:
+        query_filter = Filter(
+            must=[
+                FieldCondition(
+                    key=key,
+                    match=MatchValue(value=value)
+                )
+            ]
+        )
+        result = client.set_payload(
+            collection_name=collection_name,
+            payload=payload,
+            points_selector=query_filter,
+            ordering='strong'
+        )
+        return result.status == 'completed'
+    except Exception as e:
+        logger.error(f"Error updating payload: {str(e)}")
+        return False
+
+
 def retrieve_vectors(client, collection_name, point_ids):
     """Retrieve vectors by IDs"""
     try:
@@ -288,7 +311,7 @@ def get_points_by_name(client, collection_name, target_name, limit=100):
         return []
 
 
-def search_vectors(client, collection_name, query_vector, limit, hnsw_ef, score_threshold=None):
+def search_vectors(client, collection_name, query_vector, limit, hnsw_ef, score_threshold=None, with_vectors=False):
     try:
         if hasattr(client, 'query_points'):
             response = client.query_points(
@@ -297,7 +320,7 @@ def search_vectors(client, collection_name, query_vector, limit, hnsw_ef, score_
                 limit=limit,
                 search_params=SearchParams(hnsw_ef=hnsw_ef, exact=False),
                 with_payload=True,
-                with_vectors=False,
+                with_vectors=with_vectors,
                 score_threshold=score_threshold
             )
             return response.points
@@ -308,7 +331,7 @@ def search_vectors(client, collection_name, query_vector, limit, hnsw_ef, score_
                 limit=limit,
                 search_params=SearchParams(hnsw_ef=hnsw_ef, exact=False),
                 with_payload=True,
-                with_vectors=False,
+                with_vectors=with_vectors,
                 score_threshold=score_threshold
             )
     except Exception as e:

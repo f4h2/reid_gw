@@ -11,7 +11,7 @@ from obj.qdrant import (
 from dto.request import (
     CreateCameraGroupRequest, AddCameraToGroupRequest,
     RemoveCameraFromGroupRequest, DeleteCameraGroupRequest,
-    InvalidArgumentException
+    ResetCameraGroupRequest, InvalidArgumentException
 )
 from dto.logger import logger
 
@@ -308,6 +308,83 @@ def delete_camera_group():
         
     except Exception as ex:
         logger.error(f"Error deleting collection: {str(ex)}")
+        return return_response({
+            "error": str(ex),
+            "message": "REID-00000500",
+            "error_key": "exception"
+        })
+
+
+@app.route("/reset", methods=["POST"])
+def reset_camera_group():
+
+    try:
+        req = ResetCameraGroupRequest(request)
+        
+        if not req.group_name:
+            return InvalidArgumentException(
+                ex="group_name is required",
+                error_key="group_name"
+            ).to_json()
+        
+        group_info = global_variables.db.get_group(req.group_name)
+        if not group_info:
+            return return_response({
+                "message": "REID-00000404",
+                "error_key": "group_not_found",
+                "error": f"Group {req.group_name} not found"
+            })
+        
+        face_col = group_info.get("collection_face") or f"{req.group_name}_face"
+        body_col = group_info.get("collection_body") or f"{req.group_name}_body"
+
+        # Recreate Qdrant collections (this deletes them if they exist)
+        result_face = create_collection(
+            client=global_variables.qdrant_client,
+            name=face_col,
+            distance_type=global_variables.distance_metric,
+            dim=global_variables.face_dimension,
+            hnsw_config=global_variables.default_param_hnsw_construct,
+            shards_num=6
+        )
+        
+        result_body = create_collection(
+            client=global_variables.qdrant_client,
+            name=body_col,
+            distance_type=global_variables.distance_metric,
+            dim=global_variables.body_dimension,
+            hnsw_config=global_variables.default_param_hnsw_construct,
+            shards_num=6
+        )
+        
+        if result_face is None or result_body is None:
+            return return_response({
+                "message": "REID-00000500",
+                "error_key": "reset_collection",
+                "error": "Failed to reset one or more collections in Qdrant"
+            })
+        
+        # Reset database records (delete users and reset counter)
+        success = global_variables.db.reset_group(req.group_name)
+        if not success:
+            return return_response({
+                "message": "REID-00000500",
+                "error_key": "reset_group_db_failed",
+                "error": "Failed to reset group data in database"
+            })
+        
+        logger.info(f"Reset group {req.group_name}")
+        
+        return return_response({
+            "message": "REID-00000000",
+            "object": {
+                "group_name": req.group_name,
+                "msg": "reset"
+            }
+        })
+        
+    except Exception as ex:
+        logger.error(f"Error resetting collection: {str(ex)}")
         return return_response({
             "error": str(ex),
             "message": "REID-00000500",

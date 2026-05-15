@@ -48,6 +48,13 @@ class DeleteCameraGroupRequest:
         self.group_name = r_dict.get("group_name")
 
 
+class ResetCameraGroupRequest:
+    def __init__(self, request):
+        content = request.data
+        r_dict = json.loads(content.decode("utf-8"))
+        self.group_name = r_dict.get("group_name")
+
+
 class RegisterUserRequest:
     def __init__(self, request):
         content = request.data
@@ -100,6 +107,16 @@ class UpdateEmbeddingRequest:
         self.body_embedding = r_dict.get("body_embedding")
         self.body_index = r_dict.get("body_index") 
         self.camera_code = r_dict.get("camera_code")
+
+
+class UpdateUserExtraInfoRequest:
+    def __init__(self, request):
+        content = request.data
+        r_dict = json.loads(content.decode("utf-8"))
+        self.user_id = r_dict.get("user_id")
+        self.extra_info = r_dict.get("extra_info")
+        self.camera_code = r_dict.get("camera_code")
+        self.group_name = r_dict.get("group_name")
 
 
 

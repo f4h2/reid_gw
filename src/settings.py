@@ -34,4 +34,5 @@ SETTINGS = [
     # Collection naming
     ("--camera-group-prefix", "camera_group_prefix", "REID_GROUP_", "prefix for camera group collections"),
     ("--metadata-collection", "metadata_collection", "REID_METADATA", "collection to store metadata"),
+    ("--similarity-rate", "similarity_rate", "0.8,0.2", "rate for cosine and euclidean similarity: cosine_rate,euclidean_rate"),
 ]

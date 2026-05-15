@@ -39,6 +39,7 @@ class GlobalVariable:
         # Service configuration
         self.service_port = int(self.args.get("service_port"))
         self.project_name = self.args.get("project_name")
+        self.similarity_rate = self.args.get("similarity_rate", "0.8,0.2")
         
         self.max_size_queue = int(self.args.get("max_size_queue", 300))
         self.query_queue = Queue(maxsize=self.max_size_queue)

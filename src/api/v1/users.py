@@ -7,11 +7,12 @@ from common_utils import return_response, base64_to_embedding, validate_embeddin
 from global_variables import global_variables
 from obj.qdrant import (
     insert_vector, insert_batch, delete_vectors, retrieve_vectors, has_collection,
-    delete_by_payload, retrieve_by_payload, delete_by_batch_payload
+    delete_by_payload, retrieve_by_payload, delete_by_batch_payload, update_payload_by_filter
 )
 from dto.request import (
     RegisterUserRequest, RegisterMultiUserRequest, DeleteUserRequest, InvalidArgumentException,
-    AddEmbeddingRequest, LockUserRequest, UnlockUserRequest, UpdateEmbeddingRequest
+    AddEmbeddingRequest, LockUserRequest, UnlockUserRequest, UpdateEmbeddingRequest,
+    UpdateUserExtraInfoRequest
 )
 from obj.cache import cache
 from dto.logger import logger
@@ -369,22 +370,48 @@ def update_face_embedding_user():
         
         group_info = global_variables.db.get_group(group_name)
         face_col = group_info.get("collection_face") or f"{group_name}_face"
+        body_col = group_info.get("collection_body") or f"{group_name}_body"
 
         user_id_val = int(req.user_id) if isinstance(req.user_id, (str, int)) and str(req.user_id).isdigit() else req.user_id
         
-        existing_points = retrieve_by_payload(
+        existing_points_face = retrieve_by_payload(
             client=global_variables.qdrant_client,
             collection_name=face_col,
             key="user_id",
             value=user_id_val
         )
         
-        if not existing_points:
-            return return_response({"message": "REID-00000404", "error_key": "user_not_found"})
+        point_id = None
+        payload = None
 
-        # Get point ID to update
-        point_id = existing_points[0].get("id")
-        payload = existing_points[0].get("payload", {})
+        if existing_points_face:
+            # Update existing face point
+            point_id = existing_points_face[0].get("id")
+            payload = existing_points_face[0].get("payload", {})
+        else:
+            # Check body collection for metadata first (often has latest camera_code)
+            existing_points_body = retrieve_by_payload(
+                client=global_variables.qdrant_client,
+                collection_name=body_col,
+                key="user_id",
+                value=user_id_val
+            )
+            
+            if existing_points_body:
+                # Create new face point using body metadata
+                point_id = str(uuid.uuid4())
+                ref_payload = existing_points_body[0].get("payload", {})
+                payload = {
+                    "id": ref_payload.get("id"),
+                    "user_id": ref_payload.get("user_id"),
+                    "camera_code": req.camera_code,
+                    "group_name": group_name,
+                    "extra_info": ref_payload.get("extra_info", {}),
+                    "embedding_type": "face",
+                    "embedding_index": 1
+                }
+            else:
+                return return_response({"message": "REID-00000404", "error_key": "user_not_found", "error": f"User with user_id {req.user_id} not found in {group_name}"})
         
         embedding = base64_to_embedding(req.face_embedding)
         if not embedding or not validate_embedding(embedding, global_variables.face_dimension):
@@ -401,11 +428,12 @@ def update_face_embedding_user():
         if not success:
             return return_response({"message": "REID-00000500", "error_key": "update_failed"})
 
-        return return_response({"message": "REID-00000000", "object": {"msg": "face embedding updated"}})
+        msg = "face embedding updated" if existing_points_face else "face embedding added"
+        return return_response({"message": "REID-00000000", "object": {"msg": msg}})
 
     except Exception as ex:
         logger.error(f"Error updating face embedding: {str(ex)}")
-        return return_response({"error": str(ex), "message": "REID-00000500"})
+        return return_response({"error": str(ex), "message": "REID-00000500", "error_key": "exception"})
 
 
 @app.route("/update_body_embedding", methods=["POST"])
@@ -470,6 +498,105 @@ def update_body_embedding_user():
     except Exception as ex:
         logger.error(f"Error updating body embedding: {str(ex)}")
         return return_response({"error": str(ex), "message": "REID-00000500"})
+
+
+@app.route("/update_extra_info", methods=["POST"])
+def update_user_extra_info():
+    try:
+        req = UpdateUserExtraInfoRequest(request)
+        if not req.user_id:
+             return InvalidArgumentException(ex="user_id is required", error_key="user_id").to_json()
+        
+        group_name = req.group_name
+        if not group_name and req.camera_code:
+            group_name = get_group_from_camera(req.camera_code)
+            
+        if not group_name:
+             return InvalidArgumentException(ex="group_name or camera_code is required", error_key="group_name").to_json()
+
+        group_info = global_variables.db.get_group(group_name)
+        if not group_info:
+            return return_response({"message": "REID-00000404", "error_key": "group_not_found"})
+
+        face_col = group_info.get("collection_face") or f"{group_name}_face"
+        body_col = group_info.get("collection_body") or f"{group_name}_body"
+
+        user_id_val = int(req.user_id) if isinstance(req.user_id, (str, int)) and str(req.user_id).isdigit() else req.user_id
+
+        # Retrieve points from Qdrant to update payloads
+        # Update Face Collection
+        points_face = retrieve_by_payload(
+            client=global_variables.qdrant_client,
+            collection_name=face_col,
+            key="user_id",
+            value=user_id_val
+        )
+        
+        success_face = True
+        if points_face:
+            ids, payloads, vectors = [], [], []
+            for p in points_face:
+                payload = p.get("payload", {})
+                payload["extra_info"] = req.extra_info
+                ids.append(p.get("id"))
+                payloads.append(payload)
+                vectors.append(p.get("vector"))
+            
+            success_face = insert_batch(
+                client=global_variables.qdrant_client,
+                collection_name=face_col,
+                ids=ids,
+                payloads=payloads,
+                vectors=vectors
+            )
+
+        # Update Body Collection
+        points_body = retrieve_by_payload(
+            client=global_variables.qdrant_client,
+            collection_name=body_col,
+            key="user_id",
+            value=user_id_val
+        )
+        
+        success_body = True
+        if points_body:
+            ids, payloads, vectors = [], [], []
+            for p in points_body:
+                payload = p.get("payload", {})
+                payload["extra_info"] = req.extra_info
+                ids.append(p.get("id"))
+                payloads.append(payload)
+                vectors.append(p.get("vector"))
+            
+            success_body = insert_batch(
+                client=global_variables.qdrant_client,
+                collection_name=body_col,
+                ids=ids,
+                payloads=payloads,
+                vectors=vectors
+            )
+
+        # Update PostgreSQL
+        success_pg = global_variables.db.update_user_info(
+            group_name=group_name, 
+            user_id=user_id_val, 
+            extra_info=req.extra_info, 
+            camera_code=None
+        )
+
+        return return_response({
+            "message": "REID-00000000",
+            "object": {
+                "msg": "user info updated",
+                "qdrant_face": success_face,
+                "qdrant_body": success_body,
+                "postgres": success_pg
+            }
+        })
+
+    except Exception as ex:
+        logger.error(f"Error updating extra info: {str(ex)}")
+        return return_response({"error": str(ex), "message": "REID-00000500", "error_key": "exception"})
 
 
 @app.route("/delete", methods=["POST"])

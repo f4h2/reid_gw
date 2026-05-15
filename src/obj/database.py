@@ -290,6 +290,32 @@ class PostgresDatabase:
         finally:
             session.close()
     
+    def reset_group(self, group_name):
+        session = self._get_session()
+        if session is None:
+            return False
+        try:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
+                return False
+            
+            # Delete all users in the group
+            session.query(User).filter_by(group_id=group.id).delete()
+            
+            # Reset user counter
+            counter = session.query(UserCounter).filter_by(group_id=group.id).first()
+            if counter:
+                counter.last_user_id = 0
+            
+            session.commit()
+            return True
+        except Exception as e:
+            session.rollback()
+            logger.error(f"Error resetting group {group_name}: {str(e)}")
+            return False
+        finally:
+            session.close()
+    
 
     def get_group_by_camera(self, camera_code):
         session = self._get_session()
@@ -445,6 +471,31 @@ class PostgresDatabase:
             return False
         finally:
             session.close()
+
+    def update_user_info(self, group_name, user_id, extra_info=None, camera_code=None):
+        session = self._get_session()
+        if session is None:
+            return False
+        try:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
+                return False
+            
+            user = session.query(User).filter_by(group_id=group.id, user_id=user_id).first()
+            if user:
+                if extra_info is not None:
+                    user.extra_info = extra_info
+                if camera_code is not None:
+                    user.camera_code = camera_code
+                session.commit()
+                return True
+            return False
+        except Exception as e:
+            session.rollback()
+            logger.error(f"Error updating user info in postgres: {str(e)}")
+            return False
+        finally:
+            session.close()
             
     def get_users_by_group(self, group_name, limit=None, offset=0):
         session = self._get_session()
@@ -476,6 +527,30 @@ class PostgresDatabase:
         except Exception as e:
             logger.error(f"Error getting users for group {group_name}: {str(e)}")
             return []
+        finally:
+            session.close()
+
+    def get_user_by_user_id(self, group_name, user_id):
+        session = self._get_session()
+        if session is None:
+            return None
+        try:
+            group = session.query(CameraGroup).filter_by(group_name=group_name).first()
+            if not group:
+                return None
+            user = session.query(User).filter_by(group_id=group.id, user_id=user_id).first()
+            if user:
+                return {
+                    "id": user.id,
+                    "user_id": user.user_id,
+                    "camera_code": user.camera_code,
+                    "extra_info": user.extra_info,
+                    "created_at": user.created_at.isoformat() if user.created_at else None
+                }
+            return None
+        except Exception as e:
+            logger.error(f"Error getting user {user_id} in group {group_name}: {str(e)}")
+            return None
         finally:
             session.close()
 
