@@ -114,23 +114,14 @@ def dual_search_sync():
             body_emb = base64_to_embedding(req.body_embedding)
             if body_emb and validate_embedding(body_emb, global_variables.body_dimension):
                 if has_collection(global_variables.qdrant_client, col_body):
-                    raw_body_hits = search_vectors(
+                    body_hits = search_vectors(
                         client=global_variables.qdrant_client,
                         collection_name=col_body,
                         query_vector=body_emb,
                         limit=req.limit,
                         hnsw_ef=global_variables.default_param_hnsw_construct["hnsw_ef"],
-                        score_threshold=0.0, # Get all potential candidates
-                        with_vectors=True
+                        score_threshold=req.body_threshold
                     )
-                    
-                    query_vec = np.array(body_emb, dtype=np.float32)
-                    for hit in raw_body_hits:
-                        hit_vec = np.array(hit.vector, dtype=np.float32) if hit.vector else None
-                        custom_score = similarity_camera(query_vec, hit_vec, rate=SIMILARITY_RATE)
-                        if custom_score >= float(req.body_threshold):
-                            hit.score = custom_score
-                            body_hits.append(hit)
             else:
                 logger.warning(f"Invalid body embedding for camera {req.camera_code}")
 

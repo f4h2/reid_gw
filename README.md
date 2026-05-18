@@ -277,11 +277,24 @@ Kiểm tra kết nối Qdrant và Redis
 
 ## Chạy Service
 
+### Cài đặt môi trường với Conda
+
+```bash
+# Tạo môi trường mới
+conda create -n reid_gw python=3.10 -y
+
+# Kích hoạt môi trường
+conda activate reid_gw
+
+# Cài đặt các thư viện cần thiết
+cd src
+pip install -r requirements.txt
+```
+
 ### Local Development
 
 ```bash
 cd src
-pip install -r requirements.txt
 python main.py
 ```
 
@@ -292,4 +305,4 @@ cd docker
 docker-compose up -d
 ```
 
-sudo docker build -f docker/Dockerfile -t icr-g2.icenter.ai/smartvision/prod/reid_qdrant_gw:0.0.4 .# reid_gw
+sudo docker build -f docker/Dockerfile -t icr-g2.icenter.ai/smartvision/prod/reid_qdrant_gw:0.0.12 .
